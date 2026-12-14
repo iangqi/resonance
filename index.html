@@ -1,5 +1,6 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no"><title>星落共鸣 · 云海峡谷</title>
 <style>
+#autoMode{position:absolute;pointer-events:auto;left:14vh;bottom:3vh;padding:.58em .7em;font-size:2vh;border-radius:2em}.skill:active{filter:brightness(1.75);transform:scale(.95)}#pad:active{border-color:#6effdd}#actions,#pad{touch-action:none}
 body:has(#showroom){height:100dvh;background:radial-gradient(ellipse at 60% 40%,#537e84,#122f3c 49%,#041421 82%)}
 #showroom{position:absolute;inset:0;touch-action:none;cursor:grab}
 #showroom:active{cursor:grabbing}
@@ -17,7 +18,8 @@ body:has(#showroom){height:100dvh;background:radial-gradient(ellipse at 60% 40%,
 .card strong{display:block;font-size:9vh;margin:1vh;color:#c3fffc}.card b{font-size:1.4em}
 .rare0{border-color:#fff}.rare1{border-color:#56beff;box-shadow:inset 0 0 16px #2faaff6e}
 .rare2{border-color:#ffc04b;animation:shine 1.6s infinite alternate}
-@keyframes shine{to{box-shadow:0 0 15px #ffbd40,inset 0 0 38px #f3a1138a;transform:translateY(-6px)}}
+@keyframes shine{to{box-shadow:0 0 15px #ffbd40,inset 0 0 38px #f3a1138a}}
+.rare2 strong{animation:floatIcon 1.6s infinite alternate}@keyframes floatIcon{to{transform:translateY(-6px)}}
 .taken{animation:take .29s forwards}@keyframes take{to{transform:scale(1.16);opacity:0}}
 #map{left:1vw;bottom:1vh;width:160px;height:120px;background:linear-gradient(37deg,transparent 46%,#286584 47% 53%,transparent 54%),linear-gradient(-37deg,#0c302f 47%,#6c7965 48% 52%,#0c302f 53%);border:3px solid #967c51;cursor:crosshair}
 #map i{position:absolute;transform:translate(-50%,-50%);pointer-events:none}
@@ -148,7 +150,7 @@ function damage(u,v,n,kind='physical',proc=true){
  if(G.combat)n=modify(u,v,n,kind,proc)
  n=Math.max(0,Math.min(n,v.hp-(active(v,'immortal')?1:0)))
  if(!n)return
- v.hp-=n;set(v,'white',.12);emit('hit',v,{n:Math.round(n),src:u.id})
+ v.hp-=n;set(v,'white',.12);emit('hit',v,{n:Math.round(n),src:u.id,target:v.id})
  if(u.hero){u.dealt+=n;v.tags.set(u,G.time)}
  if(v.hero)v.taken+=n
  if(v.hp<=0){
@@ -162,7 +164,7 @@ function damage(u,v,n,kind='physical',proc=true){
 }
 function attack(u,v){
  if(u.ready>G.time)return
- u.face=dir(u,v);set(u,'swing',.28);u.ready=G.time+u.interval
+ u.face=dir(u,v);set(u,'swing',.28);u.swingDir=u.face;u.ready=G.time+u.interval
  emit('attack',u,{end:P(v.x,v.y),tower:u.building,team:u.t,src:u.id})
  if(u.hero)basic(u,v)
  else if(u.type=='ranged'&&G.combat)missile(u,u.face,u.range+2,'arrow',w=>damage(u,w,u.atk))
@@ -245,7 +247,7 @@ function death(u,v){
  emit('kill',v,{from:killer.name||'守卫',to:v.name,chain:killer.chain})
  if(v.k==5&&C.kit){let p=P(v.x,v.y);later(C.kit[5].delay,()=>explode(v,p))}
  v.tags.clear();v.timers={};v.shield=v.stacks=0;v.anchor=null;v.reserve=false;v.extra=0;v.combo=0;v.marks.clear()
- if(v==G.me)G.order=null
+ if(v==G.me)G.order=G.lock=null
 }
 function missile(u,d,r,type,fn){
  G.bullets.push({...P(u.x,u.y),u,d,r,type,fn})
@@ -280,9 +282,13 @@ function champion(u){
  let player=u==G.me, enemies=foes(u,C.vision).filter(w=>w.t!=2||player||u.role==3||dist(w,u)<3)
  let v=enemies[0],speed=motion(u)
  if(player){
-  if(G.stick)walk(u,plus(u,G.stick,2),speed)
+  if(G.lock&&!enemies.includes(G.lock))G.lock=null
+  if(G.lock)v=G.lock
+  if(G.stick)walk(u,plus(u,G.stick,2),speed*Math.min(1,Math.hypot(G.stick.x,G.stick.y)))
   else if(G.order){walk(u,G.order,speed);if(dist(u,G.order)<.1)G.order=null}
-  if(!G.auto)return
+  else if(G.lock&&dist(u,v)>u.range)walk(u,v,speed)
+  G.target=v
+  if(!G.auto&&!G.lock&&!G.held)return
  }else{
   if(u.hp<C.aiReturn*u.max&&!u.returning){u.returning=true;u.back=G.time+C.recall}
   if(u.returning){
@@ -380,7 +386,7 @@ function react(u,v,n,proc){
  if(v.k==5&&proc&&n>(n+v.hp)*K(v).threshold)explode(v,v)
 }
 function explode(u,p){
- let k=K(u);emit('circle',p,{r:k.ranges[0]})
+ let k=K(u);emit('circle',p,{src:u.id,r:k.ranges[0]})
  for(let v of foes(u,k.ranges[0],p))if(!v.building)damage(u,v,k.blast*(1+val(u,1)),'magic',false)
 }
 function safeLater(u,delay,fn){
@@ -417,13 +423,13 @@ function strike(u,v,n){
  damage(u,v,n+C.levelBonus*u.level+(u.ap||0)*C.apRatio+(u.atk-C.heroes[u.k][4])*C.adRatio,[2,3,5].includes(u.k)?'magic':'physical')
 }
 function area(u,p,r,n,fn){
- emit('circle',p,{r})
+ emit('circle',p,{src:u.id,r})
  let list=foes(u,r,p).filter(v=>!v.building)
  for(let v of list){strike(u,v,n);fn?.(v)}
  return list
 }
 function ray(u,p,d,len,width,n,fn){
- let end=plus(p,d,len);emit('beam',p,{end,width})
+ let end=plus(p,d,len);emit('beam',p,{src:u.id,end,width})
  for(let v of foes(u,len+width,p)){
   let x=v.x-p.x,y=v.y-p.y
   if(!v.building&&x*d.x+y*d.y>=0&&x*d.x+y*d.y<=len&&Math.abs(x*d.y-y*d.x)<=width){strike(u,v,n);fn?.(v)}
@@ -451,8 +457,8 @@ function cooldown(u,i){
 function cast(u,i,target){
  if(!can(u,i))return
  let p=P(u.x,u.y),d=dist(u,target)>.01?dir(u,target):u.face,r=reach(u,i),k=K(u),n=k.damage[i],end=plus(p,d,r)
- u.face=d;u.mp-=C.cost[i];u.cd[i]=G.time+cooldown(u,i);set(u,'swing',.28)
- emit('cast',u,{src:u.id,skill:i});if(u==G.me)G.order=null
+ u.face=d;u.swingDir=d;u.mp-=C.cost[i];u.cd[i]=G.time+cooldown(u,i);set(u,'swing',.28)
+ emit('cast',u,{src:u.id,skill:i,d});if(u==G.me)G.order=null
  const dash=()=>{u.x=clamp(end.x);u.y=clamp(end.y)}
  if(i==3){dash();return}
  if(u.k==2)u.extra=has(u,3)?val(u,3):1
@@ -627,10 +633,21 @@ const material=new T.MeshLambertMaterial({vertexColors:true,flatShading:true})
 function group(parent,x=0,y=0,z=0){
  const a=new T.Group();a.position.set(x,y,z);parent?.add(a);return a
 }
-const geos=new Map()
+// Use the same designs at two resolutions. Details smaller than a pixel
+// at battle zoom only need to be generated for close inspection.
+let distant=false
+function battleModel(make){
+ distant=true
+ try{return make()}finally{distant=false}
+}
+const geos=new Map(),coarse=new Map()
 function part(p,shape,c,x,y,z,w,h,d,rz=0,rx=0,ry=0){
- if(!geos.has(shape))geos.set(shape,shape=='box'?new T.BoxGeometry():shape=='orb'?new T.SphereGeometry(1,12,9):shape=='rock'?new T.DodecahedronGeometry():shape=='gem'?new T.OctahedronGeometry():shape==0?new T.ConeGeometry(1,1,10):new T.CylinderGeometry(+shape,1,1,10))
- let a=new T.Mesh(geos.get(shape),material);p.add(a);a.userData.color=c;a.position.set(x,y,z);a.scale.set(w,h,d);a.rotation.set(rx,ry,rz);return a
+ if(distant){
+  if(shape=='orb'&&Math.max(w,h,d)<.068)return
+  if(!coarse.has(shape))coarse.set(shape,shape=='orb'?new T.IcosahedronGeometry(1):shape=='box'?new T.BoxGeometry():shape=='rock'?new T.DodecahedronGeometry():shape=='gem'?new T.OctahedronGeometry():shape==0?new T.ConeGeometry(1,1,7):new T.CylinderGeometry(+shape,1,1,7))
+ }
+ if(!distant&&!geos.has(shape))geos.set(shape,shape=='box'?new T.BoxGeometry():shape=='orb'?new T.SphereGeometry(1,12,9):shape=='rock'?new T.DodecahedronGeometry():shape=='gem'?new T.OctahedronGeometry():shape==0?new T.ConeGeometry(1,1,10):new T.CylinderGeometry(+shape,1,1,10))
+ let a=new T.Mesh((distant?coarse:geos).get(shape),material);p.add(a);a.userData.color=c;a.position.set(x,y,z);a.scale.set(w,h,d);a.rotation.set(rx,ry,rz);return a
 }
 // Bake rigid parts into a single colored mesh per joint.
 function bake(p){
@@ -649,6 +666,7 @@ function bake(p){
 }
 // Elliptical sections, each defined by height, radii and center offsets.
 function loft(p,c,rows,n=16){
+ if(distant)n=7
  let a=[],idx=[]
  rows.forEach(([y,w,d=w,x=0,z=0],i)=>{
   for(let j=0;j<n;j++){
@@ -662,12 +680,15 @@ function loft(p,c,rows,n=16){
  let m=new T.Mesh(g,material);m.userData.color=c;p.add(m)
 }
 function lock(p,c,points,width,end=.002,depth=1,segments=9){
+ if(distant&&width<.025)return
+ const sides=distant?3:6
+ if(distant)segments=3
  let path=new T.CatmullRomCurve3(points.map(v=>vec(...v)))
- let g=new T.TubeGeometry(path,segments,1,6),a=g.attributes.position
+ let g=new T.TubeGeometry(path,segments,1,sides),a=g.attributes.position
  for(let i=0;i<=segments;i++){
   let f=i/segments,v=path.getPointAt(f),r=width*(1-f*f)+end*f*f
-  for(let j=0;j<=6;j++){
-   let k=i*7+j
+  for(let j=0;j<=sides;j++){
+   let k=i*(sides+1)+j
    a.setXYZ(k,v.x+(a.getX(k)-v.x)*r,v.y+(a.getY(k)-v.y)*r*depth,v.z+(a.getZ(k)-v.z)*r)
   }
  }
@@ -712,7 +733,7 @@ function character(id){
   for(let k=0;k<2;k++)lock(b,ink,[[s*.028,2.31+k*.032,.202],[s*.087,2.322+k*.042,.187],[s*.147,2.335+k*.032,.139]],.009,.002)
   part(b,'orb',skin,s*.19,2.27,0,.037,.065,.042)
   part(b,'gem',gold,s*.214,2.173,.032,.018,.095,.016)
-  for(let j=0;j<6;j++){
+  for(let j=0;j<6;j+=distant?3:1){
    let x=s*(.14+j*.016)
    lock(b,hair[j%3],[[s*.025,2.589,.042-j*.02],[x,2.536,.14-j*.048],[x*1.10,2.33,.118-j*.058],[x*1.18,2.025-j*.088,.13-j*.119]],.051)
    lock(b,hair[(j+1)%3],[[s*.029,2.557,-.073],[x,2.315,-.184],[x*1.7,1.956,-.351],[x*2.7,1.26+j*.103,-.68-j*.046]],.068)
@@ -773,7 +794,7 @@ function character(id){
  let sash=group(root,0,1.85,-.17)
  for(let s of [-1,1]){
   for(let j=0;j<3;j++)lock(sash,[cloth,gold,trim][j],[[0,0,0],[s*.24,-.166,-.318],[s*.315,-.558,-.876],[s*(.53+j*.036),-.63-j*.088,-1.58+j*.167]],j==1?.019:.087,.009,.35)
-  if([0,2,3].includes(id))for(let j=0;j<5;j++)lock(sash,hair[j%3],[[0,.825,.056],[s*(.075+j*.016),.71,-.257],[s*(.12+j*.037),.366,-.46],[s*(.121+j*.064),-.26+j*.093,-1.17+j*.057]],.048)
+  if([0,2,3].includes(id))for(let j=0;j<5;j+=distant?2:1)lock(sash,hair[j%3],[[0,.825,.056],[s*(.075+j*.016),.71,-.257],[s*(.12+j*.037),.366,-.46],[s*(.121+j*.064),-.26+j*.093,-1.17+j*.057]],.048)
  }
  bake(sash)
  for(let s of [-1,1]){
@@ -801,9 +822,9 @@ function roof(a,y,r){
   for(let j=1;j<=4;j++)pos.push(...edge[j-1],...edge[j],...point(i+1,j/4),...edge[j-1],...point(i+1,j/4),...point(i+1,(j-1)/4))
   let g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(pos,3));g.computeVertexNormals()
   let m=new T.Mesh(g,material);m.userData.color=i%2?0x233848:0x344656;a.add(m)
-  lock(a,i%6===3?gold:0x48596a,edge,.014,.023,1,5)
+  if(!distant||i%6===3)lock(a,i%6===3?gold:0x48596a,edge,.014,.023,1,5)
   let v=edge[4],next=point(i+1,1)
-  lock(a,gold,[v,next],.019,.019,1,2)
+  if(!distant)lock(a,gold,[v,next],.019,.019,1,2)
   if(i%6==3){
    lock(a,gold,[edge[3],v,[v[0]*1.07,v[1]+.17,v[2]*1.07]],.037,.006)
    part(a,'gem',gold,v[0],v[1]-.089,v[2],.043,.115,.043)
@@ -978,11 +999,27 @@ function parasol(b){
 }
 
 const $=id=>document.getElementById(id),ui=$('ui'),ctx=$('fx').getContext('2d')
-const renderer=new T.WebGLRenderer({canvas:$('world'),antialias:true,alpha:true,preserveDrawingBuffer:true}),scene=new T.Scene()
+const renderer=new T.WebGLRenderer({canvas:$('world'),antialias:false,alpha:true,powerPreference:"high-performance"}),scene=new T.Scene()
 const camera=new T.OrthographicCamera(-10,10,10,-10,.1,500)
 let W,H,scale,focus,zoom=24
+let resolution=1,frameCost=0,samples=0
+function resolutionLimit(){
+ return Math.min(devicePixelRatio,1.5,Math.sqrt(1600000/(W*H)))
+}
+function adapt(dt){
+ if(dt<=0||document.hidden)return
+ frameCost+=dt
+ if(++samples<45)return
+ const avg=frameCost/samples
+ samples=frameCost=0
+ const next=clamp(resolution+(avg>.024?-.15:avg<.018?.05:0),.7,1)
+ if(next!==resolution){
+  resolution=next
+  renderer.setPixelRatio(resolutionLimit()*resolution)
+ }
+}
 function resize(){
- W=innerWidth;H=innerHeight;renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));renderer.setSize(W,H);$('fx').width=W;$('fx').height=H
+ W=innerWidth;H=innerHeight;renderer.setPixelRatio(resolutionLimit()*resolution);renderer.setSize(W,H);$('fx').width=W;$('fx').height=H
 }
 resize();onresize=resize
 scene.add(new T.HemisphereLight(0xfff9ed,0xa4b4c4,1.9))
@@ -1001,20 +1038,23 @@ function height(x,y){
  return .23*Math.sin(x*.44)*Math.cos(y*.52)-Math.max(0,1-pit/5)*1.6-(Math.abs(x+y-100)*q<4?.24:0)
 }
 function map(){
- let plane=new T.PlaneGeometry(C.size,C.size,200,200);plane.rotateX(-PI/2);plane.translate(50,0,-50)
+ const size=C.size/5
+ for(let x0=0;x0<C.size;x0+=size)for(let y0=0;y0<C.size;y0+=size){
+ let plane=new T.PlaneGeometry(size,size,32,32);plane.rotateX(-PI/2);plane.translate(x0+size/2,0,-y0-size/2)
  let pos=plane.attributes.position,colors=[]
  for(let i=0;i<pos.count;i++){
   let x=pos.getX(i),y=-pos.getZ(i),h=height(x,y);pos.setY(i,h)
   let c=Math.abs(x+y-100)*q<C.river/2?0x267f9c:Math.abs(x-y)<3.6?0x999283:x<3||y>97?0x708b98:x>97||y<3?0xa58172:0x466848
   let river=Math.abs(x+y-100)*q,mid=Math.abs(x-y),edge=Math.min(x,y,100-x,100-y)
   if(river>=C.river/2){
-   if(mid==3.5||edge==3)c=0xb8aa7d
-   else if(mid==4||edge==3.5)c=0x374c40
+   if(mid==3.75||edge==3.125)c=0xb8aa7d
+   else if(mid==4.375||edge==3.75)c=0x374c40
    else if(mid<3.5&&Math.round((x+y)*2)%8===0)c=0x716e61
   }
   colors.push(...new T.Color(c).multiplyScalar(.81+Math.random()*.33+h*.19).toArray())
  }
  plane.setAttribute('color',new T.Float32BufferAttribute(colors,3));plane.computeVertexNormals();land.add(new T.Mesh(plane,material))
+ }
  let a=group(land)
  // Terraced rock skirt outside the playable square
  for(let j=-9;j<110;j+=2){
@@ -1040,18 +1080,26 @@ function map(){
    part(a,0,i%7?0x367858:0xb66a31,x,h+2.31,-y,.99,2,.99)
   }else part(a,'rock',0x647168,x,h+.23,-y,1.19,.87,1,i)
  }
- bake(a)
+ // Split scenery into spatial batches so frustum culling can discard distant trees.
+ const tiles=new Map()
+ for(const child of a.children.slice()){
+  const key=Math.floor(child.position.x/size)+','+Math.floor(-child.position.z/size)
+  if(!tiles.has(key))tiles.set(key,group(land))
+  tiles.get(key).add(child)
+ }
+ land.remove(a)
+ for(const tile of tiles.values())bake(tile)
  let grass=new T.MeshLambertMaterial({color:0x9fc753,flatShading:true,transparent:true,opacity:.5})
  for(let p of brush){let m=new T.Mesh(new T.BoxGeometry(4,1.25,3),grass);m.position.set(p.x,.54,-p.y);land.add(m)}
 }
 map()
-const pieces=[0,1].map(t=>({tower:building(t,false),core:building(t,true)}))
-const pool=new Map(),batch=new Map(),dummy=new T.Object3D()
+const pieces=battleModel(()=>[0,1].map(t=>({tower:building(t,false),core:building(t,true)})))
+const flashColor=new T.Color(),pool=new Map(),batch=new Map(),dummy=new T.Object3D()
 function inst(key,geo,mat){
  let m=new T.InstancedMesh(geo,mat,512);m.frustumCulled=false;land.add(m);batch.set(key,m);m.count=0
 }
 for(let t of [0,1])for(let kind of ['melee','ranged']){
- let a=soldier(t).children[0];inst(kind+t,a.geometry,a.material)
+ let a=battleModel(()=>soldier(t)).children[0];inst(kind+t,a.geometry,a.material)
 }
 inst('shadow',new T.CircleGeometry(1,20).rotateX(-PI/2),new T.MeshLambertMaterial({flatShading:true,color:0x071221,transparent:true,opacity:.4,depthWrite:false}))
 function instance(key,u,y,s,angle){
@@ -1066,21 +1114,40 @@ function resetView(){
  for(let [u,{m,bar}] of pool)disposeUnit(u,m,bar)
  pool.clear()
 }
-const screen=(p,h=0)=>[W/2+(p.x-focus.x)*scale,H/2-(p.y-focus.y+h)*q*scale]
+// Interpolate rendering only. Teleports and respawns should snap.
+const previous=new WeakMap()
+function savePositions(){
+ for(let u of G.units)if(!u.building){
+  let prev=previous.get(u)
+  if(!prev){prev={};previous.set(u,prev)}
+  prev.x=u.x;prev.y=u.y;prev.alive=alive(u)
+ }
+}
+function visual(u){
+ let v=previous.get(u)
+ if(!v?.alive||Math.abs(u.x-v.x)+Math.abs(u.y-v.y)>1)return u
+ const alpha=Math.min(1,acc/C.tick)
+ return P(v.x+(u.x-v.x)*alpha,v.y+(u.y-v.y)*alpha)
+}
+function screen(p,h=0){
+ const v=visual(p)
+ return [W/2+(v.x-focus.x)*scale,H/2-(v.y-focus.y+h)*q*scale]
+}
 function draw(t){
  frameCamera(place(focus),zoom)
  for(let m of batch.values())m.count=0
  for(let [u,{m,bar}] of pool)if(!alive(u)){disposeUnit(u,m,bar);pool.delete(u)}
  for(let u of G.units){
   if(!alive(u))continue
-  let y=height(u.x,u.y),angle=Math.atan2(u.face.x,-u.face.y)
+
   if(Math.abs(u.x-focus.x)>W/scale/2+4||Math.abs(u.y-focus.y)>zoom*.71+7){
    let p=pool.get(u);if(p){p.m.visible=false;p.bar.hidden=true}continue
   }
-  instance('shadow',u,y+.09,u.building?1.93:u.creep?.58:1,0)
+  const pos=visual(u),y=height(pos.x,pos.y),angle=Math.atan2(u.face.x,-u.face.y)
+  instance('shadow',pos,y+.09,u.building?1.93:u.creep?.58:1,0)
   if(u.creep){
-   let key=u.type+u.t;instance(key,u,y,u.elite?1.5:u.type=='ranged'?.8:1,angle)
-   let m=batch.get(key);m.setColorAt(m.count-1,new T.Color().setScalar(active(u,'white')?6:1))
+   let key=u.type+u.t;instance(key,pos,y,u.elite?1.5:u.type=='ranged'?.8:1,angle)
+   let m=batch.get(key);m.setColorAt(m.count-1,flashColor.setScalar(active(u,'white')?6:1))
    continue
   }
   if(!pool.has(u)){
@@ -1089,25 +1156,30 @@ function draw(t){
    let bar=document.createElement('div');bar.className='hp';bar.innerHTML='<span></span><i></i>';$('bars').append(bar)
    pool.set(u,{m,bar});land.add(m)
   }
-  let {m,bar}=pool.get(u);m.visible=true;bar.hidden=false;m.position.set(u.x,y+(active(u,"air")?1.4:0),-u.y)
+  let {m,bar}=pool.get(u);m.visible=true;bar.hidden=false;m.position.set(pos.x,y+(active(u,"air")?1.4:0),-pos.y)
   if(u.building){m.children[0].material.emissive.set(active(u,'white')?0xffffff:0);m.children[1].position.y=5.14+.19*Math.sin(t*.003);m.children[1].rotation.y=t*.002}
   else pose(m,u,t,angle)
   let [x,b]=screen(u,y+(u.building?6:3.6))
   bar.style.left=x+'px';bar.style.top=b+'px';bar.lastChild.style.width=100*u.hp/u.max+'%';bar.lastChild.style.background=u.t==1?'#fc645b':u.t==2?'#e3b650':u==G.me?'#50ef98':'#55dafa'
-  bar.firstChild.textContent=u.hero?u.level+' '+u.name+(u.shield||u.magicShield?' ◇':''):u.name||''
+  let title=u.hero?u.level+' '+u.name+(u.shield||u.magicShield?' ◇':''):u.name||''
+  if(bar.firstChild.textContent!==title)bar.firstChild.textContent=title
   if(u.hero){
    bar.style.setProperty('--mana',100*u.mp/C.mana+'%')
    bar.style.setProperty('--xp',100*u.xp/u.need+'%')
    bar.classList.add('hero')
   }
  }
- for(let m of batch.values()){m.instanceMatrix.needsUpdate=true;if(m.instanceColor)m.instanceColor.needsUpdate=true}
+ for(let m of batch.values())if(m.count){
+  m.instanceMatrix.addUpdateRange(0,m.count*16);m.instanceMatrix.needsUpdate=true
+  if(m.instanceColor){m.instanceColor.addUpdateRange(0,m.count*3);m.instanceColor.needsUpdate=true}
+ }
  renderer.render(scene,camera)
 }
 const heroes=C.heroes.map((_,i)=>character(i))
+const combatHeroes=battleModel(()=>C.heroes.map((_,i)=>character(i)))
 function avatar(u){
  if(!u.hero){let b=beast(u);b.children[0].material=material.clone();return b}
- let a=heroes[u.k].clone()
+ let a=combatHeroes[u.k].clone()
  a.traverse(m=>{if(m.material)m.material=m.material.clone()})
  return a
 }
@@ -1115,7 +1187,18 @@ function pose(a,u,t,angle){
  a.rotation.y=angle
  if(!u.hero){a.children[0].material.emissive.set(active(u,'white')?0xeeeeee:0);return}
  let phase=clamp(1-((u.timers.swing||0)-G.time)/.28,0,1)
- animateJoints(a,u.k,t+u.id*101,u.walk,Math.sin(PI*phase))
+ const power=Math.sin(PI*phase)
+ animateJoints(a,u.k,t+u.id*101,u.walk,power)
+ if(u===G.me){
+  const d=u.swingDir||u.face
+  if(phase<1)a.rotation.y=Math.atan2(d.x,-d.y)
+  const thrust=(u.range>6?-.17:.36)*power
+  a.position.x+=d.x*thrust;a.position.z-=d.y*thrust
+  a.children[0].rotation.x=power*.18
+  a.children[1].rotation.y+=power*.72
+  a.children[1].rotation.z=-.58+power*.87
+  a.scale.setScalar(1.14)
+ }
  a.traverse(m=>{if(m.material)m.material.emissive.set(active(u,'white')?0xeeeeee:0)})
 }
 function animateJoints(model,id,t,moving,swing){
@@ -1133,14 +1216,30 @@ function animateJoints(model,id,t,moving,swing){
  left.rotation.x=-stride;right.rotation.x=stride
 }
 function portraits(){
+ // One WebGL readback for all six cards, independent of device pixel ratio.
  land.visible=false
- renderer.setSize(300,420,false)
- let urls=heroes.map((m,i)=>{
-  scene.add(m);m.rotation.y=[-.42,-.3,.24,-.26,-.38,-.26][i]
-  frameCamera(vec(i===1?-.13:0,1.56,0),3.54,true);camera.left=-1.265;camera.right=1.265;camera.updateProjectionMatrix();renderer.render(scene,camera)
-  let url=renderer.domElement.toDataURL();scene.remove(m);return url
+ const w=240,h=336,atlas=document.createElement('canvas')
+ atlas.width=3*w;atlas.height=2*h
+ renderer.setPixelRatio(1);renderer.setSize(atlas.width,atlas.height,false)
+ renderer.setScissorTest(true)
+ heroes.forEach((m,i)=>{
+  let x=i%3*w,y=Math.floor(i/3)*h
+  renderer.setViewport(x,y,w,h);renderer.setScissor(x,y,w,h)
+  scene.add(m);m.rotation.y=[-.42,-.3,.24,-.26,-.52,-.26][i]
+  frameCamera(vec(i===1?-.13:0,1.56,0),3.54,true)
+  camera.left=-1.265;camera.right=1.265;camera.updateProjectionMatrix()
+  renderer.render(scene,camera);scene.remove(m)
  })
- resize();return urls
+ atlas.getContext('2d',{willReadFrequently:true}).drawImage(renderer.domElement,0,0)
+ renderer.setScissorTest(false);resize()
+ const tile=document.createElement('canvas')
+ tile.width=w;tile.height=h
+ const pen=tile.getContext('2d',{willReadFrequently:true})
+ return heroes.map((_,i)=>{
+  pen.clearRect(0,0,w,h)
+  pen.drawImage(atlas,i%3*w,(1-Math.floor(i/3))*h,w,h,0,0,w,h)
+  return tile.toDataURL()
+ })
 }
 function beast(u){
  let k=u.camp.k,a=group(),color=[0xe74932,0x2287f7,0x9f5a3c,0xd63529,0x983ade][k]
@@ -1199,38 +1298,55 @@ function menu(){
  $('diff').onchange=e=>diff=e.target.selectedIndex
  $('begin').onclick=()=>begin(false);$('watch').onclick=()=>begin(true)
  $('inspect').onclick=()=>inspectHero(sel)
- $('guide').onclick=()=>box('<h2>峡谷指南</h2><p>沿兵线推进，摧毁对方基地。用摇杆、点地或 WASD 移动。</p><p>按住技能拖动瞄准，松手释放。Q / E / R 施法，F 闪现，空格切换自动普攻。</p><p>升级和每隔 90 秒抽取共鸣。点击金币购买装备，点小地图观察战场，移动时视角回到英雄。建议横屏。</p>')
+ $('guide').onclick=()=>box('<h2>峡谷指南</h2><p>沿兵线推进，摧毁对方基地。用摇杆、点地或 WASD 移动。</p><p>按住技能拖动瞄准，松手释放。Q / E / R 施法，F 闪现，空格或普攻键追击最近目标，点敌人锁定，移动取消追击。A键左移，Z键切换自动攻击。</p><p>升级和每隔 90 秒抽取共鸣。点击金币购买装备，点小地图观察战场，移动时视角回到英雄。建议横屏。</p>')
 }
 function box(html,close=true){
- keys={};pad=aim=null;if(G)G.stick=null
+ keys={};pad=aim=null;if(G)G.held=G.stick=null;if($('pad'))$('pad').firstChild.style.transform='none'
  modal.innerHTML=html+(close?'<p><button id="close">返回</button></p>':'')
  if(close)$('close').onclick=()=>modal.close()
  if(!modal.open)modal.showModal()
 }
 function begin(watch){
+ hudTime=-Infinity;samples=frameCost=0
  keys={};aim=pad=null
  msgs=[];particles=[];mapTime=-1;if(watch)init();else start(sel,role,diff)
  resetView();mode='play';land.visible=true;pan=null;acc=0;speed=watch?4:1
- ui.innerHTML='<div id="score"><span></span> <button id="speed"></button> <button id="pause">Ⅱ</button></div><div id="notice"></div><div id="feed"></div>'+(watch?'':`<button id="wallet"></button><div id="pad"><i></i></div><div id="actions">${[[0,1],[6,14],[18,24],[33,21],[29,1]].map(([x,y],i)=>`<button class="skill" style="left:${x}vh;bottom:${y}vh"><i></i><span></span></button>`).join('')}</div><div id="life"></div><div id="bag"></div><div id="cardbar"></div><div id="map"></div>`)
+ ui.innerHTML='<div id="score"><span></span> <button id="speed"></button> <button id="pause">Ⅱ</button></div><div id="notice"></div><div id="feed"></div>'+(watch?'':`<button id="wallet"></button><div id="pad"><i></i></div><div id="actions"><button id="autoMode">自动 · 开</button>${[[0,1],[6,14],[18,24],[33,21],[29,1]].map(([x,y],i)=>`<button class="skill" style="left:${x}vh;bottom:${y}vh"><i></i><span></span></button>`).join('')}</div><div id="life"></div><div id="bag"></div><div id="cardbar"></div><div id="map"></div>`)
  $('speed').onclick=()=>speed=speed==1?2:speed==2?4:1
  $('pause').onclick=()=>{box('<h2>已暂停</h2><button id="leave">返回选人</button>');$('leave').onclick=()=>{modal.close();menu()}}
  if(!watch){
   $('pad').onpointerdown=e=>{pad=e.pointerId;$('pad').setPointerCapture(pad);movePad(e)}
   ui.querySelectorAll('.skill').forEach((el,i)=>el.onpointerdown=e=>{
-   if(i==4){G.auto=!G.auto;return}
+   if(i==4){el.setPointerCapture(e.pointerId);engage(e.pointerId);return}
    aim={i,id:e.pointerId,x:e.clientX,y:e.clientY};el.setPointerCapture(e.pointerId)
   })
+  $('autoMode').onclick=toggleAuto
   if(C.shop)extras()
  }
 }
+function toggleAuto(){
+ G.auto=!G.auto;G.lock=null;G.held=null
+ $('autoMode').textContent=G.auto?'自动 · 开':'自动 · 关'
+}
+function engage(input,target){
+ let u=G.me
+ if(!alive(u))return
+ pan=G.order=null
+ G.held=input;G.lock=target||foes(u,C.vision)[0]
+ if(!G.lock){$('notice').textContent='附近没有目标';set(u,'notice',.85)}
+}
 function movePad(e){
  let b=$('pad').getBoundingClientRect(),x=e.clientX-b.left-b.width/2,y=e.clientY-b.top-b.height/2,k=Math.max(1,Math.hypot(x,y))
- G.stick=P(x/k,-y/k);G.order=pan=null;$('pad').firstChild.style.transform='translate('+x/k*b.width*.32+'px,'+y/k*b.width*.32+'px)'
+ let magnitude=clamp((k/b.width-.075)/.24,0,1)
+ G.stick=magnitude?P(x/k*magnitude,-y/k*magnitude):null
+ G.lock=G.order=pan=null;$('pad').firstChild.style.transform='translate('+x/k*b.width*.32+'px,'+y/k*b.width*.32+'px)'
 }
 function aimPoint(){
  let u=G.me
+ if(aim?.offset)return plus(u,aim.offset,1)
  if(aim?.point)return aim.point
- if(G.stick&&[0,3].includes(aim?.i))return plus(u,dir(P(0,0),G.stick),16)
+ if(G.stick&&(aim?.i==3||aim?.i==0&&[0,1,2,4].includes(u.k)))return plus(u,dir(P(0,0),G.stick),16)
+ if(G.lock&&alive(G.lock)&&!hidden(G.lock)&&!G.lock.building)return G.lock
  let v=foes(u,16).find(w=>!w.building&&!hidden(w))
  return v?P(v.x,v.y):plus(u,u.face,12)
 }
@@ -1239,7 +1355,7 @@ onpointermove=e=>{
  if(aim?.key&&e.target===ui)aim.point=P(focus.x+(e.clientX-W/2)/scale,focus.y+(H/2-e.clientY)/scale/q)
  if(aim?.id===e.pointerId){
   let dx=e.clientX-aim.x,dy=aim.y-e.clientY
-  if(Math.hypot(dx,dy)>6)aim.point=plus(G.me,dir(P(0,0),P(dx,dy/q)),Math.min(16,Math.hypot(dx,dy)/5))
+  aim.offset=Math.hypot(dx,dy)>8?plus(P(0,0),dir(P(0,0),P(dx,dy/q)),reach(G.me,aim.i)*Math.min(1,Math.hypot(dx,dy)/54)):null
  }
 }
 function releaseSkill(){
@@ -1250,11 +1366,18 @@ function releaseSkill(){
  }else cast(u,aim.i,aimPoint())
 }
 onpointerup=onpointercancel=e=>{
+ if(G?.held===e.pointerId)G.held=null
  if(pad===e.pointerId){pad=G.stick=null;if($('pad'))$('pad').firstChild.style.transform='none'}
  if(aim?.id===e.pointerId){if(e.type=='pointerup')releaseSkill();aim=null}
 }
 ui.onpointerdown=e=>{
  if(e.target===ui&&G?.me&&mode=='play'){
+ let picked=foes(G.me,C.vision).map(v=>{
+  let [x,y]=screen(v,height(v.x,v.y)+(v.building?2:v.creep?.7:1.35))
+  return {v,d:Math.hypot(e.clientX-x,e.clientY-y)}
+ }).sort((a,b)=>a.d-b.d)[0]
+ if(picked&&picked.d<Math.max(20,scale*1.2)){engage(null,picked.v);return}
+ G.lock=null
  G.order=P(clamp(focus.x+(e.clientX-W/2)/scale),clamp(focus.y+(H/2-e.clientY)/scale/q));pan=null
  }}
 onkeydown=e=>{
@@ -1263,21 +1386,25 @@ onkeydown=e=>{
  if(e.repeat)return
  let i='qerf'.indexOf(k)
  if(i>=0)aim={i,key:k}
- if(k==' '){e.preventDefault();G.auto=!G.auto}
+ if(k==' '){e.preventDefault();engage('space')}
+ if(k=='z')toggleAuto()
+ if(k=='escape')aim=null
 }
-onkeyup=e=>{let k=e.key.toLowerCase();keys[k]=false;if(aim?.key==k&&!modal.open){releaseSkill();aim=null}}
-onblur=()=>{keys={};aim=null;pad=null;if(G)G.stick=null}
+onkeyup=e=>{let k=e.key.toLowerCase();keys[k]=false;if(k==' '&&G)G.held=null;if(aim?.key==k&&!modal.open){releaseSkill();aim=null}}
+onblur=()=>{keys={};aim=null;pad=null;if(G)G.held=G.stick=null;if($('pad'))$('pad').firstChild.style.transform='none'}
+let hudTime=-Infinity
 function update(){
  $('score').firstChild.textContent=G.score.join(' vs ')+'　'+Math.floor(G.time/60)+':'+String(Math.floor(G.time%60)).padStart(2,'0')
  $('speed').textContent=speed+'×'
  let u=G.me
  if(!u)return
  $('wallet').textContent='◈ '+Math.floor(u.gold)+' 金币'
- $('life').innerHTML=u.name+(u.k==0||u.k==3?' ✦'+u.stacks:'')+' · Lv.'+u.level+'　'+Math.ceil(u.hp)+' / '+u.max+[[u.hp/u.max,'#32d4a1'],[u.mp/C.mana,'#52b6ff'],[u.xp/u.need,'#ffc754']].map(([p,c])=>`<i style="background:${c};width:${p*100}%"></i>`).join('')
+ const life=u.name+(u.k==0||u.k==3?' ✦'+u.stacks:'')+' · Lv.'+u.level+'　'+Math.ceil(u.hp)+' / '+u.max+[[u.hp/u.max,'#32d4a1'],[u.mp/C.mana,'#52b6ff'],[u.xp/u.need,'#ffc754']].map(([p,c])=>`<i style="background:${c};width:${p*100}%"></i>`).join('')
+ if($('life').dataset.last!==life){$('life').innerHTML=life;$('life').dataset.last=life}
  ui.querySelectorAll('.skill').forEach((el,i)=>{
   let cd=Math.max(0,u.cd[i]-G.time);el.style.opacity=i==4||can(u,i)||cd?1:.57
   el.firstChild.style.background='conic-gradient(#010a17dc '+(cd?360*cd/(C.kit?.[sel].cd[i]||C.blinkCD):0)+'deg,transparent 0)'
-  el.lastChild.textContent=i==4?(G.auto?'自动\n普攻':'手动\n停火'):cd?cd.toFixed(1):['Q','E','R','F'][i]+'\n'+(i==3?'闪现':i==0&&u.anchor&&(u.k==2||u.combo==2)?'返回':C.kit[sel].names[i])
+  el.lastChild.textContent=i==4?(G.lock?'锁定':'普攻'):cd?cd.toFixed(1):['Q','E','R','F'][i]+'\n'+(i==3?'闪现':i==0&&u.anchor&&(u.k==2||u.combo==2)?'返回':C.kit[sel].names[i])
  })
  if(!alive(u))$('notice').textContent='复活 '+Math.ceil(u.respawn-G.time)+' 秒'
  else if(!active(u,'notice'))$('notice').textContent=''
@@ -1288,12 +1415,14 @@ function loop(now){
  let dt=Math.min(.25,(now-last)/1000);last=now
  if(mode=="play"&&!modal.open){
   let u=G.me
-  if(u&&pad==null){let x=+!!keys.d-!!keys.a,y=+!!keys.w-!!keys.s;G.stick=x||y?P(x,y):null;if(G.stick)pan=G.order=null}
+  if(u&&pad==null){let x=+!!keys.d-!!keys.a,y=+!!keys.w-!!keys.s;G.stick=x||y?P(x,y):null;if(G.stick)pan=G.order=G.lock=null}
+  adapt(dt)
   acc+=dt*speed
-  while(acc>=C.tick&&G.winner==null&&!G.queue){tick();acc-=C.tick}
-  zoom=u?Math.max(23,32*H/W):Math.max(150,112*H/W)
-  focus=u?pan||P(clamp(u.x,12,88),clamp(u.y,9,91)):P(50,50)
-  draw(now);update();ctx.clearRect(0,0,W,H)
+  while(acc>=C.tick&&G.winner==null&&!G.queue){savePositions();tick();acc-=C.tick}
+  zoom=u?Math.max(20,28*H/W):Math.max(150,112*H/W)
+  const player=u&&visual(u)
+  focus=u?pan||P(clamp(player.x,12,88),clamp(player.y,9,91)):P(50,50)
+  draw(now);if(now-hudTime>=65){update();hudTime=now}ctx.clearRect(0,0,W,H)
   if(C.shop)feedback(dt);else G.events=[]
   if(G.winner!=null){mode='end';if(C.shop)results();else box('结束')}
   else if(G.queue){acc=0;draft()}
@@ -1384,15 +1513,17 @@ function feedback(dt){
  let s=e.kind=='tower'?(e.team?'摧毁敌方防御塔':'我方防御塔被摧毁'):e.kind=='boss'?e.name+' 已降临':e.name
  msgs.push({s,end:G.time+4});$('notice').textContent=s;if(u)set(u,'notice',2)
  }
- if(near)particles.push({...e,time:0})
+ if(near)particles.push({...e,time:0,mine:!!u&&e.src===u.id})
  }
  G.events=[]
  msgs=msgs.filter(m=>m.end>G.time).slice(-4)
- $('feed').innerHTML=msgs.map(m=>'<div>'+m.s+'</div>').join('')
+ const feed=msgs.map(m=>'<div>'+m.s+'</div>').join('')
+ if($('feed').innerHTML!==feed)$('feed').innerHTML=feed
  ctx.font='bold 15px sans-serif';ctx.textAlign='center'
  for(let f of particles){
+ if(f.mine&&f.kind!='level')continue
  let a=screen(f,1),c=f.team?'#ff7450':'#64ffff'
- ctx.globalAlpha=Math.max(0,1-f.time/.5)
+ ctx.globalAlpha=Math.max(0,1-f.time/.5)*(u&&['attack','hit','beam','circle'].includes(f.kind)&&!f.tower?.36:1)
  if(f.kind=='attack'&&!f.tower&&f.time<.14)line(a,screen(f.end,1),c,1.6)
  if(f.kind=='hit'||f.kind=='level'){
  ctx.fillStyle=f.kind=='level'?'#ffe963':f.src==u?.id?'#ffe0a1':'#fff'
@@ -1407,11 +1538,15 @@ function feedback(dt){
  ctx.globalAlpha=1;particles=particles.filter(f=>f.time<.5)
  for(let b of G.bullets){
  let pos=screen(b,1)
+ if(b.u===u){
+  let tail=screen(plus(b,b.d,-1.8),1)
+  line(tail,pos,palette[u.k]+'99',9);line(tail,pos,'#fffbd3',3)
+ }
  if(b.type=='chain')line(screen(b.u,1),pos,'#ffc576',4)
  ctx.fillStyle=b.type=='arrow'?'#ffeec9':'#ff8a24';ctx.beginPath();ctx.arc(...pos,b.type=='arrow'?3:8,0,2*Math.PI);ctx.fill()
  }
  if(!u)return
- circle(u,1,'#98ffcd')
+ playerEffects(u,dt)
  for(let w of G.units)if(w.building&&w.t&&dist(w,u)<w.range+4)circle(w,w.range,'#fa7762aa')
  if(u.anchor)circle(u.anchor,.77,'#ffe294')
  for(let v of G.heroes)if(alive(v)&&active(v,'ring')&&v.center)circle(v.center,reach(v,1),'#e5fff7')
@@ -1419,6 +1554,89 @@ function feedback(dt){
  if(aim){let r=reach(u,aim.i),v=plus(u,dir(u,aimPoint()),r)
  if(u.k==4&&aim.i==2)circle(plus(u,dir(u,aimPoint()),Math.min(r,dist(u,aimPoint()))),K(u).radius,'#ffe1ae')
  circle(u,r,'#6efbe536',true);circle(u,r,'#5afbea');line(screen(u),screen(v),'#eeffcb',4)}
+}
+
+// Keep the player's effects above ambient combat. Lifetimes are real seconds.
+const palette=['#36ffe4','#75afff','#ff91bd','#ffa04d','#8edaff','#6effab']
+function slash(f,progress,color){
+ const [x,y]=screen(f,1.28)
+ let angle=Math.atan2(f.y-f.end.y,f.end.x-f.x)
+ let radius=scale*clamp(dist(f,f.end)+.65,2,4.25)
+ ctx.save();ctx.translate(x,y);ctx.scale(1,q);ctx.rotate(angle)
+ ctx.shadowColor=color;ctx.shadowBlur=10
+ for(let i=0;i<3;i++){
+  const r=radius*(1-i*.117),start=-1.24+progress*.72,end=.49+Math.min(1,progress*3)*.81
+  ctx.beginPath();ctx.arc(0,0,r,start,end)
+  for(let j=1;j<=16;j++){
+   let t=j/16,a=end+(start-end)*t,inner=r*(1-(.08+i*.04)*Math.sin(Math.PI*t))
+   ctx.lineTo(inner*Math.cos(a),inner*Math.sin(a))
+  }
+  ctx.fillStyle=i==0?'#fffce8':color+'ac';ctx.fill()
+ }
+ ctx.restore()
+}
+function playerEffects(u,dt){
+ let color=palette[u.k]
+ ctx.save()
+ if(alive(u)){
+  let v=G.lock||G.target
+  circle(u,1.04,'#83ffe6')
+  let [x,y]=screen(u,height(u.x,u.y)+4.6)
+  ctx.beginPath();ctx.moveTo(x-8,y-7);ctx.lineTo(x,y+3);ctx.lineTo(x+8,y-7);ctx.closePath()
+  ctx.fillStyle='#ffe474';ctx.fill();ctx.strokeStyle='#392f21';ctx.stroke()
+  if(v&&alive(v)&&(G.lock||G.auto&&dist(u,v)<=u.range)){
+   ctx.setLineDash([7,4]);circle(v,v.building?1.85:1.08,'#ff8044');ctx.setLineDash([])
+   if(G.lock||G.held)circle(u,u.range,'#9cffe088')
+  }
+ }
+ ctx.lineCap='round'
+ let number=0
+ for(let f of particles){
+  if(!f.mine||f.kind=='level')continue
+  let p=f.time/.5,a=screen(f,1.25)
+  ctx.globalAlpha=Math.max(0,1-p*1.32)
+  if(f.kind=='attack'){
+   if(u.range<=6)slash(f,p,color)
+   else{
+    let target=screen(plus(f,dir(f,f.end),1.55),1.25)
+    line(a,target,color+'90',12);line(a,target,'#fffbd6',4)
+   }
+  }
+  if(f.kind=='cast'){
+   circle(f,.68+2*p,color)
+   if(f.skill==3||f.skill==0&&[0,1,2,4].includes(u.k)){
+    let b=screen(u,1)
+    line(a,b,color+'77',scale*.63);line(a,b,'#fbffff',3)
+   }
+  }
+  if(f.kind=='circle'){
+   circle(f,f.r*(.66+Math.min(.34,p)),color+'38',true)
+   circle(f,f.r,color);circle(f,f.r*(.67+p*.32),'#fffcd6')
+  }
+  if(f.kind=='beam'){
+   let b=screen(f.end,1.25)
+   line(a,b,color+'4d',f.width*scale*1.65)
+   line(a,b,color,scale*.39);line(a,b,'#fffbe5',scale*.13)
+  }
+  if(f.kind=='hit'){
+   let [x,y]=a
+   if(p<.68){
+    for(let j=0;j<10;j++){
+     let theta=j*2.4+f.target,dx=Math.sin(theta),dy=Math.cos(theta)
+     let r=scale*(p*1.74+.1),end=r+(1-p)*scale*(j%3?.59:1.23)
+     line([x+dx*r,y+dy*r],[x+dx*end,y+dy*end],j%2?color:'#fff8c4',j%3?2:4)
+    }
+    ctx.fillStyle='#fffad7';ctx.beginPath();ctx.arc(x,y,Math.max(0,scale*(.38-p)),0,2*PI);ctx.fill()
+   }
+   ctx.globalAlpha=Math.min(1,(1-p)*3)
+   ctx.font='900 '+clamp(scale*(.97+.39*Math.exp(-8*p)),19,36)+'px system-ui'
+   ctx.lineWidth=4;ctx.strokeStyle='#351b18';ctx.fillStyle='#ffe777'
+   let j=number++%3,tx=x+(j==1?-1:1)*clamp(scale*1.55,43,82),ty=y-27-52*p-15*j
+   ctx.strokeText(f.n,tx,ty);ctx.fillText(f.n,tx,ty)
+  }
+  f.time+=Math.min(dt,.085)
+ }
+ ctx.restore()
 }
 
 </script></body></html>
